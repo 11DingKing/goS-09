@@ -246,7 +246,7 @@ func (a *App) TriggerFailover() error {
 		return ErrFailoverNotNeeded
 	}
 	a.controllers.PromoteBackup(a.now())
-	a.restoreOperationalLocked(a.snapshot)
+	a.replayLatestSnapshotLocked()
 	return nil
 }
 
@@ -270,7 +270,7 @@ func (a *App) CheckControllerHealth() bool {
 	a.controllers.PromoteBackup(a.now())
 	// Replay operational state from the latest snapshot, but keep the
 	// controller pair's own failover state (activeID, failover count).
-	a.restoreOperationalLocked(a.snapshot)
+	a.replayLatestSnapshotLocked()
 	return true
 }
 
@@ -332,6 +332,18 @@ func (a *App) snapshotLocked() StateSnapshot {
 		Controllers: a.controllers.Snapshot(),
 		Timestamp:   a.now(),
 	}
+}
+
+// replayLatestSnapshotLocked restores the operational state the backup
+// controller continues from (Rule 5). Only a snapshot that has actually been
+// captured may be replayed: until the first capture the live in-memory state is
+// itself the most recent state, so replaying the empty snapshot would discard
+// everything the shift has entered so far.
+func (a *App) replayLatestSnapshotLocked() {
+	if a.snapshot.Timestamp.IsZero() {
+		return
+	}
+	a.restoreOperationalLocked(a.snapshot)
 }
 
 func (a *App) restoreOperationalLocked(snap StateSnapshot) {
