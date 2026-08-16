@@ -246,7 +246,9 @@ func (a *App) TriggerFailover() error {
 		return ErrFailoverNotNeeded
 	}
 	a.controllers.PromoteBackup(a.now())
-	a.restoreOperationalLocked(a.snapshot)
+	if a.hasValidSnapshotLocked() {
+		a.restoreOperationalLocked(a.snapshot)
+	}
 	return nil
 }
 
@@ -269,8 +271,14 @@ func (a *App) CheckControllerHealth() bool {
 	}
 	a.controllers.PromoteBackup(a.now())
 	// Replay operational state from the latest snapshot, but keep the
-	// controller pair's own failover state (activeID, failover count).
-	a.restoreOperationalLocked(a.snapshot)
+	// controller pair's own failover state (activeID, failover count). If
+	// no valid snapshot has been captured yet — e.g. a failover early in a
+	// shift, before the first periodic save — replaying the zero-value
+	// snapshot would wipe the live state operators just entered, so the
+	// in-memory state must be left untouched.
+	if a.hasValidSnapshotLocked() {
+		a.restoreOperationalLocked(a.snapshot)
+	}
 	return true
 }
 
@@ -338,6 +346,16 @@ func (a *App) restoreOperationalLocked(snap StateSnapshot) {
 	a.fleet.Restore(snap.Cabins, snap.FleetDemand)
 	a.orders.Restore(snap.Orders)
 	a.grid.Restore(snap.Grid)
+}
+
+// hasValidSnapshotLocked reports whether a usable snapshot has been captured
+// (via SaveSnapshot or LoadSnapshot). A captured snapshot always carries a
+// non-zero timestamp, so a zero timestamp means no snapshot exists yet — the
+// snapshot field still holds its zero value. Replaying that empty snapshot on
+// failover would wipe the live operational state, so callers must skip the
+// replay in that case and only promote the backup.
+func (a *App) hasValidSnapshotLocked() bool {
+	return !a.snapshot.Timestamp.IsZero()
 }
 
 func (a *App) restoreLocked(snap StateSnapshot) {
